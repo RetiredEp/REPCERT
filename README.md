@@ -1,61 +1,53 @@
 # REPCERT
 
-A web application for academic certificate issuance and verification using Ethereum blockchain and IPFS, built as a final-year senior design project.
+REPCERT is a senior design project for issuing and verifying academic certificates. A student submits a document, a university administrator reviews it, and a verifier looks up an issued certificate by ID. The system keeps three records with different purposes:
 
-## Overview
+| Storage | What it holds |
+| --- | --- |
+| IPFS via Pinata | The uploaded certificate file, identified by its content identifier (CID) |
+| PostgreSQL | Student submissions, review status, certificate IDs and issuance transaction hashes |
+| Ethereum-compatible contract | The certificate CID and the contract's validity record |
 
-REPCERT lets a university issue tamper-proof digital certificates. Certificate records are anchored on the Ethereum blockchain via a Solidity smart contract, with certificate files stored on IPFS, so authenticity can be verified independently of the issuing institution's own database.
+## Follow a certificate
 
-## Roles
+1. The student form collects a name, student ID, course and certificate file. Express uploads the file to Pinata and saves a pending submission.
+2. An administrator can reject the request or approve issuance. On approval the server signs an `issueCertificate` transaction and reads the issued ID from the event log.
+3. The verifier page accepts a certificate ID. It reads `certificates(id)` and `verifyCertificate(id)` from the configured contract and displays the result. This checks the on-chain record. The verifier form does not compare a newly uploaded document against that record.
 
-- **Student** — submits a certificate request, tracks its status, and views the approved certificate once issued
-- **Admin** — reviews and approves/rejects submitted certificate requests
-- **Verifier** — verifies the authenticity of an issued certificate against the blockchain record
+## Configure a development instance
 
-## Tech Stack
+### What connects the three records
 
-- **Blockchain:** Solidity smart contract (`CertificateManagement.sol`) deployed to Ethereum
-- **Storage:** IPFS for certificate file storage
-- **Backend:** Node.js
-- **Database:** (see `config/db.js`)
-- **Frontend:** Server-rendered views (EJS) for Admin, Student, and Verifier dashboards
+The CID identifies the file. The submission ID identifies one review request in PostgreSQL. The certificate ID is assigned by the contract and decoded from the issuance event. After approval, the server stores the transaction hash and certificate ID, then associates that ID with the submission. The student's approved list joins the two SQL tables by certificate ID. The verifier takes the same ID and reads the contract directly. [Approval controller](src/controllers/adminController.js) · [Student queries](src/models/submissionModel.js) · [Verifier lookup](src/controllers/verifierController.js)
 
-## Project Structure
+### Prerequisites
 
-```
-ethereum/
-  ├── contracts/CertificateManagement.sol   # Smart contract
-  ├── compile.js                            # Compiles the contract
-  ├── deploy.js                             # Deploys the contract
-  ├── build/UniversityCertificateManagement.json
-  └── ADDRESS                               # Deployed contract address
+Use Node.js with npm, PostgreSQL, Google OAuth credentials, Pinata credentials and a test-chain contract compatible with the [included ABI](src/blockchain/UniversityCertificateManagement.json). Use synthetic certificates and a fresh test-only signing account.
 
-src/
-  ├── config/
-  │   ├── db.js                             # Database connection
-  │   └── ipfs.js                           # IPFS client config
-  ├── controllers/
-  │   └── studentController.js
-  ├── models/
-  │   └── submissionModel.js
-  ├── routes/
-  │   ├── adminRoutes.js
-  │   ├── studentRoutes.js
-  │   └── verifierRoutes.js
-  └── views/
-      ├── admin/
-      ├── student/                           # submit, dashboard, status, approved
-      └── verifier/
+The default branch includes the compiled contract artifact. A fresh installation also needs a compatible deployed contract and a database schema. The queries in [the models](src/models) specify the expected columns for `submissions` and `certificates`. The branch has no schema migration or contract deployment script.
+
+Set these variables in a private root `.env`:
+
+| Variables | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth web client. Register the callback at `http://localhost:5000/auth/google/callback` for local use. |
+| `PINATA_API_KEY`, `PINATA_SECRET_API_KEY` | Pinata upload credentials |
+| `BLOCKCHAIN_RPC_URL`, `CONTRACT_ADDRESS` | RPC endpoint and matching contract on that network |
+| `ADMIN_ACCOUNT`, `ADMIN_PRIVATE_KEY` | Matching test account and signing key authorized to issue certificates |
+| `PORT` | Optional HTTP port, default 5000 |
+
+From the repository root:
+
+```sh
+npm ci
+npm start
 ```
 
-## Setup
+Open `http://localhost:5000`. The OAuth callback distinguishes university student and staff email domains. `NODE_ENV=development` also enables the optional `ADMIN_OVERRIDE_EMAIL` for local work.
 
-1. Install dependencies: `npm install`
-2. Configure environment variables in `.env` (database and IPFS connection details)
-3. Compile the smart contract: `node ethereum/compile.js`
-4. Deploy the smart contract: `node ethereum/deploy.js`
-5. Start the server: `npm start` (or `node src/index.js`)
+## Implementation notes
 
-## Status
+[Routes](src/routes) connect the EJS screens to [controllers](src/controllers). [Contract integration](src/blockchain/contractHelper.js) handles signing and event decoding. Approval spans both a blockchain transaction and SQL writes, so recovery after a partial failure needs reconciliation by transaction hash.
 
-Final-year academic senior design project.
+Keep this prototype local until role and ownership checks guard the routes, Passport session middleware is wired into the entry point, the session secret is externalized and upload limits are enforced. Use a fresh issuer identity for any deployment.
